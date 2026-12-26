@@ -165,9 +165,8 @@ if(d.feat)for(let [i,s] of (d.feat.match(/.{1,46}(?:\s|$)|.{1,46}/gu)||[]).entri
 line('Твой тренер, '+d.coach,977,42,'white','nunito')
 try{download(c.toDataURL(),'Открытка-'+d.year+'.png')}catch{notice('Для скачивания откройте сайт через HTTP')}}
 function init(){
-if(location.hash.startsWith('#data=')){try{
-let str=location.hash.slice(6).replaceAll('-','+').replaceAll('_','/')
-let o=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(str),x=>x.charCodeAt(0))))
+if(/^#(data=|v1|z1)/.test(location.hash)){try{
+let o=decodeLink(location.hash)
 if(!o.name||!valid(clean(o)))throw Error()
 guest=true;stage=-2;d=clean(o);d.manual=false;world.className='pan';main.className='game';main.innerHTML='<section class="center intro">'+title()+btn('start','Начать приключение','play','gold')+'</section>';return
 }catch{notice('Не удалось прочитать ссылку. Проверьте её целиком.')}}

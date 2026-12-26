@@ -57,10 +57,78 @@ function pupils(){popup('Ученики',`${btn('add',edit>=0?'Сохранит�
 $('[data-key=keep]').checked=keep
 $('#file').onchange=async e=>{try{let data=JSON.parse(await e.target.files[0].text());if(!Array.isArray(data)||!data.every(x=>typeof x?.name==='string'&&valid(clean(x))))throw Error();list.push(...data.map(clean));storeList();pupils()}catch{notice('Проверьте файл JSON')}}}
 function download(href,name){let a=document.createElement('a');a.href=href;a.download=name;a.click()}
+// v1 stores only non-default options. Keep field order and defaults stable.
+const linkKeys=['name','coach','nick','subject','feat','wish','year','intro','letter']
+const flagKeys=['girl','hero','male','old','music','sound']
+const utf8=new TextEncoder(),readUTF8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true})
+function compactText(text){
+  // At character boundaries 80..BF are unused in UTF-8. Map А..я there.
+  const bytes=[]
+  for(const ch of text){
+    const code=ch.codePointAt(0)
+    if(code<128)bytes.push(code)
+    else if(code>=1040&&code<=1103)bytes.push(code-912)
+    else bytes.push(...utf8.encode(ch))
+  }
+  return bytes
+}
+function expandText(bytes){
+  const out=[]
+  for(let i=0;i<bytes.length;){
+    const c=bytes[i++]
+    if(c>=128&&c<192)out.push(...utf8.encode(String.fromCharCode(c+912)))
+    else{
+      out.push(c)
+      let n=c<128?0:c<224?1:c<240?2:3
+      if(i+n>bytes.length)throw Error('Incomplete character')
+      while(n--)out.push(bytes[i++])
+    }
+  }
+  return readUTF8.decode(Uint8Array.from(out))
+}
+function encodeLink(data){
+  const flags=flagKeys.reduce((n,k,i)=>n|(Number(data[k]!==base[k])<<i),0)
+  const fields=linkKeys.map(k=>data[k]===base[k]?'':data[k])
+  fields.push(...data.titles.map((v,i)=>v===titles[i]?'':v))
+  while(fields.length&&!fields.at(-1))fields.pop()
+  const raw=[flags]
+  for(const field of fields){
+    const bytes=compactText(field)
+    if(bytes.length<128)raw.push(bytes.length)
+    else raw.push(128+(bytes.length>>8),bytes.length&255)
+    raw.push(...bytes)
+  }
+  const bytes=Uint8Array.from(raw)
+  const packed=bytes.length>45?linkCompression.deflateSync(bytes):bytes
+  const zip=packed.length<bytes.length
+  return (zip?'#z1':'#v1')+btoa(String.fromCharCode(...(zip?packed:bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+}
+function decodeLink(hash){
+  const legacy=hash.startsWith('#data=')
+  const str=hash.slice(legacy?6:3).replaceAll('-','+').replaceAll('_','/')
+  if(str.length>300000)throw Error('Invalid length')
+  let bytes=Uint8Array.from(atob(str),c=>c.charCodeAt(0))
+  if(legacy)return JSON.parse(readUTF8.decode(bytes))
+  if(hash.startsWith('#z1'))bytes=linkCompression.inflateSync(bytes,{out:new Uint8Array(196608)})
+  if(!bytes.length||bytes[0]>63||bytes.length>=196608)throw Error('Invalid data')
+  const data={...base,titles:[...titles]}
+  flagKeys.forEach((k,i)=>{if(bytes[0]&(1<<i))data[k]=k==='hero'?1:!base[k]})
+  for(let i=0,pos=1;pos<bytes.length;i++){
+    let n=bytes[pos++]
+    if(n>=128)n=(n-128)*256+bytes[pos++]
+    if(!Number.isFinite(n)||pos+n>bytes.length||i>=linkKeys.length+titles.length)throw Error('Invalid field')
+    if(!n)continue
+    const value=expandText(bytes.subarray(pos,pos+n))
+    if(i<linkKeys.length)data[linkKeys[i]]=value
+    else data.titles[i-linkKeys.length]=value
+    pos+=n
+  }
+  return data
+}
 async function share(v){
 if(!valid(v))return
 let data={...v,manual:false,name:v.name.trim().split(/\s/)[0],coach:v.coach.trim().split(/\s/)[0],nick:v.nick.trim().split(/\s/)[0]}
-let link=location.href.split('#')[0]+'#data='+btoa(Array.from(new TextEncoder().encode(JSON.stringify(data)),c=>String.fromCharCode(c)).join('')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+let link=location.href.split('#')[0]+encodeLink(data)
 try{await navigator.clipboard.writeText(link);notice(location.protocol==='file:'||['localhost','127.0.0.1'].includes(location.hostname)?'Ссылка скопирована. Для отправки откройте опубликованный сайт.':'Ссылка скопирована. Данные в ней не зашифрованы.')}catch{prompt('Скопируйте ссылку. Данные не зашифрованы.',link)}}
 document.oninput=e=>{let el=e.target,k=el.dataset.key;if(!k)return
 if(k==='nick')demo=false;if(k==='name'&&demo){demo=false;d.nick='';$('[data-key=nick]').value=''}
